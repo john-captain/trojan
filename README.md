@@ -131,7 +131,30 @@ Flags:
 ```
 
 ## 注意
-安装完trojan后强烈建议开启BBR等加速: [one_click_script](https://github.com/jinwyp/one_click_script)  
+
+### 开启 BBR 加速（强烈建议）
+安装完 trojan 后强烈建议开启 BBR 拥塞控制。BBR 对丢包的容忍度远高于默认的 CUBIC，在丢包较多的国际线路上（尤其晚高峰）能明显减少卡顿、跑得更稳。
+
+**要求**：Linux 内核 ≥ 4.9（`uname -r` 查看，主流发行版均满足）。
+
+**开启方法**（root 执行）：
+```bash
+# 写入配置
+echo 'net.core.default_qdisc=fq' >> /etc/sysctl.conf
+echo 'net.ipv4.tcp_congestion_control=bbr' >> /etc/sysctl.conf
+# 立即生效
+sysctl -p
+```
+
+**验证是否生效**：
+```bash
+sysctl net.ipv4.tcp_congestion_control   # 应输出 net.ipv4.tcp_congestion_control = bbr
+sysctl net.core.default_qdisc            # 应输出 net.core.default_qdisc = fq
+lsmod | grep bbr                         # 应能看到 tcp_bbr 模块已加载
+```
+若已输出 `bbr` 则无需重复设置。此配置写入 `/etc/sysctl.conf` 后重启依然生效。
+
+> 也可用第三方一键脚本安装更多加速方案：[one_click_script](https://github.com/jinwyp/one_click_script)
 
 ## Thanks
 感谢JetBrains提供的免费GoLand  
