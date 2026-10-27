@@ -34,7 +34,7 @@ func (mysql *Mysql) UpgradeDB() error {
 			pass, _ := GetValue(fmt.Sprintf("%s_pass", user.Username))
 			if pass != "" {
 				base64Pass := base64.StdEncoding.EncodeToString([]byte(pass))
-				if _, err := db.Exec(fmt.Sprintf("UPDATE users SET passwordShow='%s' WHERE id=%d;", base64Pass, user.ID)); err != nil {
+				if _, err := db.Exec("UPDATE users SET passwordShow=? WHERE id=?;", base64Pass, user.ID); err != nil {
 					fmt.Println(err)
 					return err
 				}
@@ -55,9 +55,9 @@ ADD COLUMN expiryDate char(10) DEFAULT '';
 		}
 	}
 	var tableName string
-	err = db.QueryRow(fmt.Sprintf(
-		"SELECT * FROM information_schema.TABLES WHERE TABLE_NAME = 'users' AND TABLE_SCHEMA = '%s' ",
-		mysql.Database) + " AND TABLE_COLLATION LIKE 'utf8%';").Scan(&tableName)
+	err = db.QueryRow(
+		"SELECT * FROM information_schema.TABLES WHERE TABLE_NAME = 'users' AND TABLE_SCHEMA = ? AND TABLE_COLLATION LIKE 'utf8%';",
+		mysql.Database).Scan(&tableName)
 	if err == sql.ErrNoRows {
 		tempFile := "temp.sql"
 		mysql.DumpSql(tempFile)
@@ -65,6 +65,11 @@ ADD COLUMN expiryDate char(10) DEFAULT '';
 		os.Remove(tempFile)
 	}
 	return nil
+}
+
+// escapeSQLString 转义 SQL 字符串字面量中的特殊字符（含换行，避免 ExecSql 按 ";\n" 切分时被截断）
+func escapeSQLString(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\r", `\r`, "\x00", `\0`, "\x1a", `\Z`).Replace(s)
 }
 
 // DumpSql 导出sql
@@ -85,7 +90,7 @@ func (mysql *Mysql) DumpSql(filePath string) error {
 	for _, user := range userList {
 		writer.WriteString(fmt.Sprintf(`
 INSERT INTO users(username, password, passwordShow, quota, download, upload, useDays, expiryDate) VALUES ('%s','%s','%s', %d, %d, %d, %d, '%s');`,
-			user.Username, user.EncryptPass, user.Password, user.Quota, user.Download, user.Upload, user.UseDays, user.ExpiryDate))
+			escapeSQLString(user.Username), escapeSQLString(user.EncryptPass), escapeSQLString(user.Password), user.Quota, user.Download, user.Upload, user.UseDays, escapeSQLString(user.ExpiryDate)))
 	}
 	writer.WriteString("\n")
 	writer.Flush()

@@ -114,13 +114,13 @@ func ImportCsv(c *gin.Context) *ResponseBody {
 	}
 	defer file.Close()
 	filename := header.Filename
-	if !strings.Contains(filename, ".csv") {
+	if !strings.HasSuffix(strings.ToLower(filename), ".csv") {
 		responseBody.Msg = "仅支持导入csv格式的文件"
 		return &responseBody
 	}
 	reader := csv.NewReader(bufio.NewReader(file))
 	var userList []*core.User
-	for {
+	for lineNum := 1; ; lineNum++ {
 		line, readErr := reader.Read()
 		if readErr == io.EOF {
 			break
@@ -128,38 +128,61 @@ func ImportCsv(c *gin.Context) *ResponseBody {
 			responseBody.Msg = readErr.Error()
 			return &responseBody
 		}
-		quota, _ := strconv.Atoi(line[4])
-		download, _ := strconv.Atoi(line[5])
-		upload, _ := strconv.Atoi(line[6])
-		useDays, _ := strconv.Atoi(line[7])
+		if len(line) < 9 {
+			responseBody.Msg = fmt.Sprintf("第%d行列数不足", lineNum)
+			return &responseBody
+		}
+		if line[1] == "" {
+			responseBody.Msg = fmt.Sprintf("第%d行用户名为空", lineNum)
+			return &responseBody
+		}
+		var nums [4]int
+		for i := range nums {
+			if nums[i], err = strconv.Atoi(line[4+i]); err != nil {
+				responseBody.Msg = fmt.Sprintf("第%d行第%d列不是数字", lineNum, 5+i)
+				return &responseBody
+			}
+		}
 		userList = append(userList, &core.User{
 			Username:    line[1],
 			Password:    line[2],
 			EncryptPass: line[3],
-			Quota:       int64(quota),
-			Download:    uint64(download),
-			Upload:      uint64(upload),
-			UseDays:     uint(useDays),
+			Quota:       int64(nums[0]),
+			Download:    uint64(nums[1]),
+			Upload:      uint64(nums[2]),
+			UseDays:     uint(nums[3]),
 			ExpiryDate:  line[8],
 		})
 	}
+	if len(userList) == 0 {
+		responseBody.Msg = "csv文件中没有用户数据"
+		return &responseBody
+	}
 	mysql := core.GetMysql()
+	mysql.CreateTable()
 	db := mysql.GetDB()
-	if _, err = db.Exec("DROP TABLE IF EXISTS users;"); err != nil {
+	defer db.Close()
+	// 全部校验通过后才在事务内替换数据; DROP/CREATE 属于 DDL 会隐式提交, 故用 DELETE
+	tx, err := db.Begin()
+	if err != nil {
 		responseBody.Msg = err.Error()
 		return &responseBody
 	}
-	if _, err = db.Exec(core.CreateTableSql); err != nil {
+	if _, err = tx.Exec("DELETE FROM users;"); err != nil {
+		tx.Rollback()
 		responseBody.Msg = err.Error()
 		return &responseBody
 	}
 	for _, user := range userList {
-		if _, err = db.Exec(fmt.Sprintf(`
-INSERT INTO users(username, password, passwordShow, quota, download, upload, useDays, expiryDate) VALUES ('%s','%s','%s', %d, %d, %d, %d, '%s');`,
-			user.Username, user.EncryptPass, user.Password, user.Quota, user.Download, user.Upload, user.UseDays, user.ExpiryDate)); err != nil {
+		if _, err = tx.Exec("INSERT INTO users(username, password, passwordShow, quota, download, upload, useDays, expiryDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+			user.Username, user.EncryptPass, user.Password, user.Quota, user.Download, user.Upload, user.UseDays, user.ExpiryDate); err != nil {
+			tx.Rollback()
 			responseBody.Msg = err.Error()
 			return &responseBody
 		}
+	}
+	if err = tx.Commit(); err != nil {
+		responseBody.Msg = err.Error()
 	}
 	return &responseBody
 }

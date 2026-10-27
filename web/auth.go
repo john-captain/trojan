@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/appleboy/gin-jwt/v2"
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"time"
 	"trojan/core"
 	"trojan/util"
@@ -33,12 +34,13 @@ func getSecretKey() string {
 
 func jwtInit(timeout int) {
 	authMiddleware, err = jwt.New(&jwt.GinJWTMiddleware{
-		Realm:       "trojan-manager",
-		Key:         []byte(getSecretKey()),
-		Timeout:     time.Minute * time.Duration(timeout),
-		MaxRefresh:  time.Minute * time.Duration(timeout),
-		IdentityKey: identityKey,
-		SendCookie:  true,
+		Realm:          "trojan-manager",
+		Key:            []byte(getSecretKey()),
+		Timeout:        time.Minute * time.Duration(timeout),
+		MaxRefresh:     time.Minute * time.Duration(timeout),
+		IdentityKey:    identityKey,
+		SendCookie:     true,
+		CookieSameSite: http.SameSiteStrictMode,
 		PayloadFunc: func(data interface{}) jwt.MapClaims {
 			if v, ok := data.(*Login); ok {
 				return jwt.MapClaims{
@@ -182,6 +184,11 @@ func Auth(r *gin.Engine, timeout int) *jwt.GinJWTMiddleware {
 			}
 		})
 		authO.POST("/reset_pass", func(c *gin.Context) {
+			// 仅允许 admin 修改 admin 密码, 防止普通用户登录后接管管理员
+			if RequestUsername(c) != "admin" || c.DefaultPostForm("username", "admin") != "admin" {
+				c.JSON(403, controller.ResponseBody{Msg: "only admin can reset admin password"})
+				return
+			}
 			updateUser(c, false)
 		})
 		authO.POST("/logout", authMiddleware.LogoutHandler)
