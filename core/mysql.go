@@ -376,6 +376,13 @@ func (mysql *Mysql) PageList(curPage int, pageSize int) (*PageQuery, error) {
 		return nil, errors.New("连接mysql失败")
 	}
 	defer db.Close()
+	// 非法分页参数回落为默认值, 避免负数 LIMIT 和计算页数时除零
+	if curPage < 1 {
+		curPage = 1
+	}
+	if pageSize < 1 {
+		pageSize = 10
+	}
 	offset := (curPage - 1) * pageSize
 	userList, err := queryUserList(db, "SELECT * FROM users LIMIT ?, ?", offset, pageSize)
 	if err != nil {
